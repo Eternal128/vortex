@@ -2,7 +2,7 @@ import { auth, currentUser } from "@clerk/nextjs/server";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { IDEAS_PER_DAY } from "@/lib/ideas/constants";
-import { PayloadTooLargeError, readJson, rejectCrossSite } from "@/lib/ideas/request";
+import { PayloadTooLargeError, readJson, rejectCrossSite } from "@/lib/security/request";
 import { newIdeaSchema } from "@/lib/ideas/validation";
 import { getPostHogClient } from "@/lib/posthog-server";
 import { writeClient } from "@/sanity/lib/write-client";

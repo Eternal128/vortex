@@ -29,6 +29,8 @@
 7. [Quick start](#quick-start)
 8. [Environment variables](#environment-variables)
 9. [Scripts](#scripts)
+10. [Testing](#testing)
+11. [Operations](#operations)
 
 ## What Vortex is
 
@@ -62,6 +64,7 @@ The catalog holds 10 courses in 8 categories: 120 lessons, each backed by a vide
 - **Personal plans.** Describe a goal, your level and the time you have each day, and Vortex designs a syllabus and picks a YouTube video for every lesson.
   - Plans are private and track their own progress.
   - Each plan lesson gets a quiz written from that video's captions.
+  - Swap a lesson's video, remove or reorder lessons, and share a read-only link that others can save a copy of.
   - Up to 5 plans a day per learner.
 - **My Learning.** Your enrolled courses and plans, with progress.
 - **Ideas board.** Suggest a course or a feature and vote on what gets built next. Posting and voting need an account.
@@ -92,32 +95,39 @@ The repo holds two separate workspaces: the Next.js app at the root and the Sani
 Search runs on Groq (open-weight gpt-oss) by default. Set `SEARCH_PROVIDER=openai` to switch to OpenAI.
 
 **Plans** (`app/api/plans`, `lib/plans`):
-- A Groq model designs the syllabus.
-- The YouTube Data API finds candidate videos for each lesson, with safe search on and embeddable videos only, and the model picks the best match per lesson.
-- Plans are stored per learner, with a daily quota.
+- The request reserves one of the learner's five daily builds, then a Groq model designs the syllabus (or refuses the goal). The plan is saved with that syllabus and the page opens at once.
+- The videos are found after the response (`lib/plans/build.ts`). The YouTube Data API returns candidates per lesson, with safe search on and embeddable videos only, and the model picks the best match. The plan page shows real progress while this runs, and the learner can leave and come back.
+- YouTube answers are cached for a week by normalised query, so a lesson query an earlier plan ran costs no quota. The other good candidates are kept as alternates.
+- Learners can swap a lesson's video for an alternate, remove or reorder lessons and modules, and share a read-only link. Anyone signed in can save a copy of a shared plan.
 - A plan lesson's quiz is written from its video's captions the first time it is opened, then cached.
 
 **Accounts and writes.**
-- Clerk handles sign-in. `proxy.ts` protects My Learning, plans, and the progress, enroll, plans and ideas APIs. Browsing stays public.
+- Clerk handles sign-in. `proxy.ts` protects My Learning, plans, and the progress, enroll, plans and ideas APIs. Browsing stays public, and so do shared plan links (`/shared/...`).
 - Progress, enrollments, plans and votes are keyed to the Clerk user id. They are written only by server routes, using a write token that never reaches the browser.
+- Every state-changing route refuses cross-site requests (`lib/security/request.ts`), and concurrent writes use compare-and-set (`sanity/lib/cas.ts`).
+- Search is rate limited per learner or IP (`lib/rate-limit.ts`). Past the model budget it answers from the keyword pass alone; past the hard cap it returns 429.
 
-**Analytics.**
+**Analytics and monitoring.**
 - PostHog runs in the browser with the public project key: catalog and course views, lesson views and completions, video plays and watch depth.
-- Search events are captured on the server, in the route that runs the search.
+- Search events are captured on the server, with whether the model answered (`model_outcome`). Every LLM call reports a `$ai_generation` event with its latency, tokens and which model in the fallback chain answered; prompts are never sent.
+- Server errors go to PostHog error tracking through `instrumentation.ts`, with the route and digest only.
 
 ## Repository layout
 
 ```
 app/                    Next.js App Router pages and API routes
   api/search            search: Context MCP + LLM, then grounding
-  api/plans             personal plans and their quizzes and progress
+  api/plans             personal plans: build, edit, share, copy, quizzes and progress
+  api/revalidate        the signed Sanity publish webhook
   api/progress, enroll  learner progress and enrollment writes
   api/ideas             the Ideas board (posts and votes)
   courses, lessons      catalog, course and lesson pages
   plans, my-learning    plans and the learner's dashboard
+  shared                public read-only pages for shared plans
   search, about, blog, ideas, roadmap, tools
 components/             UI by area (course, lesson, search, plans, ...)
-lib/                    search, plans, progress, quiz, ideas, analytics, formatting
+lib/                    search, plans, progress, quiz, ideas, analytics, rate limits, security
+instrumentation.ts      server errors to PostHog
 sanity/                 the app's server-only Sanity clients (read and write) and GROQ queries
 proxy.ts                Clerk middleware: which routes need a session
 studio/                 Sanity Studio: schema, desk structure, and offline scripts
@@ -127,6 +137,9 @@ studio/                 Sanity Studio: schema, desk structure, and offline scrip
   scripts/quiz          offline quiz generation, grounded in transcripts
   scripts/context       the search agent's Context document
   scripts/explainer     the About film (Remotion), its voice, score and mix
+test/unit               unit tests (Vitest) and their fakes
+e2e/                    end-to-end and accessibility tests (Playwright) and the mock Sanity
+.github/workflows       CI
 prompts/                implementation notes for each piece of work
 ```
 
@@ -180,6 +193,7 @@ The Context MCP only serves a dataset that has a deployed Studio, so run `npm ru
 | `YOUTUBE_API_KEY` | Finding videos for plans |
 | `OPENAI_API_KEY` | Search, only when `SEARCH_PROVIDER=openai` |
 | `SEARCH_PROVIDER`, `SEARCH_MODEL` | Optional: choose the search provider, or pin one model |
+| `SANITY_REVALIDATE_SECRET` | Verifying the Sanity publish webhook (`/api/revalidate`) |
 
 PostHog's project key is public by design and is the only analytics key the browser sees.
 
@@ -191,7 +205,9 @@ PostHog's project key is public by design and is the only analytics key the brow
 | --- | --- |
 | `npm run dev` | Development server |
 | `npm run build`, `npm start` | Production build and server |
-| `npm run lint`, `npm run typecheck` | ESLint and `tsc --noEmit` |
+| `npm run lint`, `npm run typecheck` | ESLint, and route types plus `tsc --noEmit` |
+| `npm test`, `npm run test:watch` | Unit tests (Vitest) |
+| `npm run test:e2e` | End-to-end and accessibility tests (Playwright) against a production build |
 
 **Studio** (`studio/`):
 
@@ -206,23 +222,50 @@ PostHog's project key is public by design and is the only analytics key the brow
 
 The About film is rendered separately from `studio/scripts/explainer/motion`; see `render.mjs` there.
 
-**Publishing content to the live site**
+## Testing
 
-Content queries are cached until Sanity says something changed, and on Vercel that cache survives
-redeploys. Add a webhook once so published and imported content shows straight away:
+**Unit tests** (`test/unit`, Vitest) run against fakes, so they never call Sanity, an LLM or YouTube. They cover grounding, the keyword pass, YouTube filtering and caching, video picking, compare-and-set, the plan quota, rate limits, plan edits and builds, the same-origin guard, the webhook signature and quiz grading.
 
-1. Generate a secret (`openssl rand -hex 32`) and set it as `SANITY_REVALIDATE_SECRET` in Vercel
-   (Production), then redeploy.
-2. In [sanity.io/manage](https://sanity.io/manage) → your project → **API** → **Webhooks** → **Create
-   webhook**:
+**End-to-end tests** (`e2e`, Playwright) build the app and run it against a local mock of Sanity (`e2e/mock-sanity.mjs`), which evaluates real GROQ over the seed content. There are no model or YouTube keys, so search runs on its keyword pass. Every public page is also scanned with axe, and serious or critical WCAG AA issues fail the run.
+
+```bash
+npm test
+npx playwright install chromium   # once
+npm run test:e2e
+```
+
+**CI** (`.github/workflows/ci.yml`) runs typecheck, lint and unit tests, the Studio typecheck, and the end-to-end suite on every pull request. It needs no secrets.
+
+## Operations
+
+**Publishing content to the live site.** Content queries are cached until Sanity says something changed, and on Vercel that cache survives redeploys. Add a webhook once so published and imported content shows straight away:
+
+1. Generate a secret (`openssl rand -hex 32`) and set it as `SANITY_REVALIDATE_SECRET` in Vercel (Production), then redeploy.
+2. In [sanity.io/manage](https://sanity.io/manage) → your project → **API** → **Webhooks** → **Create webhook**:
    - URL: `https://<your-domain>/api/revalidate`, dataset `production`, HTTP method `POST`
    - Trigger on: Create, Update, Delete
    - Filter: `_type in ["post", "course", "lesson", "category"]`
    - Projection: `{_type}`
    - Secret: the same value as `SANITY_REVALIDATE_SECRET`
 
-Content that was cached before the webhook existed needs one purge: Vercel → **Settings** →
-**Caches** → purge the Data Cache.
+Content that was cached before the webhook existed needs one purge: Vercel → **Settings** → **Caches** → purge the Data Cache.
+
+**Limits.**
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Plan builds | 5 per learner per 24 hours | `lib/plans/quota.ts` |
+| Searches using the model | 20 an hour signed out, 40 signed in | `lib/rate-limit.ts` |
+| Searches in total | 120 an hour per learner or IP | `lib/rate-limit.ts` |
+| Plan copies | 10 per learner per day | `lib/rate-limit.ts` |
+| YouTube Data API | 10,000 units a day (about 101 per uncached lesson) | Google Cloud |
+
+**YouTube quota.** One plan costs up to about 101 units per lesson, minus whatever the cache already holds. To raise the daily quota, open the API in Google Cloud Console → **YouTube Data API v3** → **Quotas**, and submit the quota extension form there.
+
+**Monitoring.** In PostHog:
+- **LLM analytics:** filter `$ai_generation` by `feature` (`search_query`, `search_answer`, `plan_design`, `plan_pick`, `plan_quiz`) for latency, tokens, errors and fallbacks.
+- **Error tracking:** server exceptions, by route.
+- **Events:** watch `search_performed` (`model_outcome`), `plan_build_finished`, `youtube_quota_exhausted` and `plan_quiz_generated` (`transcript_source`).
 
 ---
 

@@ -1,6 +1,8 @@
 import { auth } from "@clerk/nextjs/server";
+import { rejectCrossSite } from "@/lib/security/request";
 import { z } from "zod";
 
+import { captureServerEvent } from "@/lib/analytics/llm";
 import { generatePlanQuiz } from "@/lib/plans/quiz";
 import { changePlanLesson, findLesson, getPlan } from "@/lib/plans/store";
 import { fetchTranscriptText } from "@/lib/plans/transcript";
@@ -16,6 +18,9 @@ const bodySchema = z.object({ lessonKey: z.string().max(20) });
  * both return it, so the quiz a learner answers is always the one their answers are graded against.
  */
 export async function POST(request: Request, { params }: RouteContext<"/api/plans/[key]/quiz">) {
+  const refused = rejectCrossSite(request);
+  if (refused) return refused;
+
   const { userId } = await auth();
   if (!userId) return Response.json({ error: "Sign in required" }, { status: 401 });
 
@@ -37,7 +42,10 @@ export async function POST(request: Request, { params }: RouteContext<"/api/plan
       objective: lesson.objective,
       videoTitle: lesson.videoTitle,
       transcript,
+      trace: { distinctId: userId },
     });
+    // The caption endpoint is undocumented, so how often it fails is worth watching.
+    captureServerEvent("plan_quiz_generated", userId, { transcript_source: transcript ? "captions" : "objective_only" });
     // Sanity arrays need keys; the quiz UI uses them too.
     const stored = {
       questions: quiz.questions.map((question, q) => ({

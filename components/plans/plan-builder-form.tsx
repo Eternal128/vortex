@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Check, ChevronDown, Sparkles } from "lucide-react";
+import { ArrowUp, ChevronDown, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
   useEffect,
@@ -13,6 +13,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { LogoMark } from "@/components/brand/logo";
+import { BuildSteps } from "@/components/plans/build-steps";
 import { VortexLoader } from "@/components/ui/vortex-loader";
 import { GOAL_MAX, GOAL_MIN } from "@/lib/plans/limits";
 import { cn } from "@/lib/utils";
@@ -36,9 +37,6 @@ const PACES = [
   { value: "30", label: "30 min a day" },
   { value: "60", label: "1 hour a day" },
 ] as const;
-
-/** What the server is doing, in order. The request is one call, so these advance on a timer. */
-const STEPS = ["Designing your syllabus", "Finding the best videos on YouTube", "Checking every video", "Building your playlist"];
 
 /** Tallest the composer grows before it scrolls, in px. */
 const MAX_FIELD_HEIGHT = 240;
@@ -73,7 +71,6 @@ export function PlanBuilderForm({ initialGoal = "", firstName }: { initialGoal?:
   const [level, setLevel] = useState<Level>("new");
   const [pace, setPace] = useState<Pace>("30");
   const [busy, setBusy] = useState(false);
-  const [step, setStep] = useState(0);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,12 +93,6 @@ export function PlanBuilderForm({ initialGoal = "", firstName }: { initialGoal?:
     el.setSelectionRange(el.value.length, el.value.length);
   }, [busy]);
 
-  useEffect(() => {
-    if (!busy) return;
-    const timer = window.setInterval(() => setStep((current) => Math.min(current + 1, STEPS.length - 1)), 4500);
-    return () => window.clearInterval(timer);
-  }, [busy]);
-
   function pickExample(example: string) {
     setGoal(example);
     field.current?.focus();
@@ -121,7 +112,6 @@ export function PlanBuilderForm({ initialGoal = "", firstName }: { initialGoal?:
       return;
     }
     setBusy(true);
-    setStep(0);
     setError(null);
     setRefusal(null);
     try {
@@ -156,39 +146,13 @@ export function PlanBuilderForm({ initialGoal = "", firstName }: { initialGoal?:
           <VortexLoader size={36} className="shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-heading-3 text-neutral-900">Building your plan</p>
-            <ol className="mt-4 flex flex-col gap-3">
-              {STEPS.map((label, i) => {
-                const state = i < step ? "done" : i === step ? "current" : "next";
-                return (
-                  <li
-                    key={label}
-                    className={cn(
-                      "flex items-center gap-3 text-body transition-colors duration-500",
-                      state === "next" ? "text-neutral-400" : "text-neutral-900",
-                    )}
-                    aria-current={state === "current" ? "step" : undefined}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors duration-500",
-                        state === "done" && "border-neutral-900 bg-neutral-900 text-canvas",
-                        state === "current" && "border-brand-500",
-                        state === "next" && "border-neutral-300",
-                      )}
-                    >
-                      {state === "done" ? <Check className="size-3" strokeWidth={3} /> : null}
-                      {state === "current" ? <span className="size-2 animate-pulse rounded-full bg-brand-500" /> : null}
-                    </span>
-                    {label}
-                  </li>
-                );
-              })}
-            </ol>
-            <p className="sr-only" aria-live="polite">
-              {STEPS[step]}
+            <div className="mt-4">
+              {/* Only the syllabus is designed here; the plan page shows the video search live. */}
+              <BuildSteps current={0} />
+            </div>
+            <p className="mt-6 text-small text-neutral-500">
+              This takes a few seconds. Your plan opens next, and its videos fill in as they&rsquo;re found.
             </p>
-            <p className="mt-6 text-small text-neutral-500">This usually takes 10 to 25 seconds. Your plan opens when it&rsquo;s ready.</p>
           </div>
         </div>
       </div>

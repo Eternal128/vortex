@@ -3,11 +3,12 @@ import "server-only";
 import { NextResponse } from "next/server";
 
 /**
- * Same-origin guard for the write routes. Browsers always send `Origin` on a cross-site POST, so a
- * mismatch (or a missing header on a state-changing request) is refused before any work is done.
- * JSON-only bodies add a second layer: a plain HTML form cannot send `application/json`.
+ * Same-origin guard for every state-changing route. Browsers always send `Origin` on a cross-site
+ * POST, PATCH or DELETE, so a mismatch (or a missing header) is refused before any work is done.
+ * JSON-only bodies add a second layer: a plain HTML form cannot send `application/json`. A DELETE
+ * carries no body, so it skips the content-type check with `{ json: false }`.
  */
-export function rejectCrossSite(request: Request): NextResponse | null {
+export function rejectCrossSite(request: Request, { json = true }: { json?: boolean } = {}): NextResponse | null {
   const origin = request.headers.get("origin");
   const host = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
 
@@ -23,7 +24,7 @@ export function rejectCrossSite(request: Request): NextResponse | null {
   }
 
   const contentType = request.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().startsWith("application/json")) {
+  if (json && !contentType.toLowerCase().startsWith("application/json")) {
     return NextResponse.json({ error: "Expected a JSON body." }, { status: 415 });
   }
 

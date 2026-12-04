@@ -1,17 +1,20 @@
 import { auth } from "@clerk/nextjs/server";
+import { after } from "next/server";
+import { rejectCrossSite } from "@/lib/security/request";
 import { z } from "zod";
 
 import { designPlan, LEVELS, PACES } from "@/lib/plans/design";
 import { GOAL_MAX, GOAL_MIN } from "@/lib/plans/limits";
-import { pickVideos } from "@/lib/plans/pick";
 import { PLANS_PER_DAY, reservePlanBuild } from "@/lib/plans/quota";
-import { createPlan, type PlanModule } from "@/lib/plans/store";
-import { videoCandidates, YouTubeQuotaError, type PlanVideo } from "@/lib/plans/youtube";
+import { buildPlanVideos, outlineOf } from "@/lib/plans/build";
+import { createBuildingPlan } from "@/lib/plans/store";
+import { newTraceId } from "@/lib/analytics/llm";
 
-/** One LLM call plus ~12 YouTube lookups. */
+/**
+ * The syllabus is designed in the request; the ~12 YouTube lookups and the relevance pick run after
+ * the response (`after()`), inside the same budget.
+ */
 export const maxDuration = 60;
-
-const MIN_LESSONS = 6;
 
 const bodySchema = z.object({
   goal: z.string().trim().min(GOAL_MIN).max(GOAL_MAX),
@@ -27,26 +30,31 @@ const bodySchema = z.object({
 const STUB_BUILDS = process.env.NODE_ENV !== "production" && process.env.PLAN_BUILD_STUB === "1";
 
 /**
- * Builds a learner's plan: syllabus from the LLM (which may refuse), then one YouTube video per
- * lesson. The learner comes from Clerk, never from the body; nothing is saved on refusal or failure.
- * A build slot is reserved before any upstream call, so the daily limit bounds real work, including
- * refused, failed and parallel builds.
+ * Starts a learner's plan. The request does the fast, decisive part: it reserves a build slot, then
+ * the LLM designs the syllabus (or refuses, which is answered at once). The plan is saved with that
+ * syllabus and `status: "building"`, the key comes back immediately, and the videos are found after
+ * the response, with progress the plan page shows live (`lib/plans/build.ts`). The learner comes from
+ * Clerk, never from the body, and nothing is saved on refusal.
  */
 export async function POST(request: Request) {
+  const refused = rejectCrossSite(request);
+  if (refused) return refused;
+
   const { userId } = await auth();
   if (!userId) return Response.json({ error: "Sign in to build a plan." }, { status: 401 });
 
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return Response.json({ error: "Tell us what you want to learn (3–120 characters)." }, { status: 400 });
+  if (!parsed.success) return Response.json({ error: `Tell us what you want to learn (${GOAL_MIN}–${GOAL_MAX} characters).` }, { status: 400 });
 
   if (!(await reservePlanBuild(userId))) {
     return Response.json({ error: `You can build ${PLANS_PER_DAY} plans a day. Try again tomorrow.` }, { status: 429 });
   }
   if (STUB_BUILDS) return Response.json({ admitted: true }, { status: 202 });
 
+  const traceId = newTraceId();
   let outline;
   try {
-    outline = await designPlan(parsed.data);
+    outline = await designPlan(parsed.data, { traceId, distinctId: userId });
   } catch {
     return Response.json({ error: "We couldn't design a plan just now. Please try again." }, { status: 502 });
   }
@@ -54,54 +62,16 @@ export async function POST(request: Request) {
     return Response.json({ refusal: outline.refusal || "That isn't something we can build a plan for." }, { status: 422 });
   }
 
-  // Candidates for every lesson in parallel, then assigned in order so no video repeats.
-  const lessons = outline.modules.flatMap((module, m) => module.lessons.map((lesson, l) => ({ ...lesson, m, l })));
-  let candidates: PlanVideo[][];
-  try {
-    candidates = await Promise.all(lessons.map((lesson) => videoCandidates(lesson.query).catch((error) => {
-      if (error instanceof YouTubeQuotaError) throw error;
-      return [];
-    })));
-  } catch (error) {
-    if (error instanceof YouTubeQuotaError) {
-      return Response.json({ error: "Plan building has reached today's YouTube limit. Please try again tomorrow." }, { status: 503 });
-    }
-    return Response.json({ error: "We couldn't reach YouTube just now. Please try again." }, { status: 502 });
-  }
-
-  // Relevance, not just search rank: the LLM picks per lesson from the candidates' titles.
-  const chosen = await pickVideos(outline.title, lessons, candidates);
-  const modules: PlanModule[] = outline.modules.map((module, m) => ({
-    _key: `m${m}`,
-    title: module.title,
-    lessons: lessons.flatMap((lesson, index) => {
-      if (lesson.m !== m) return [];
-      const video = chosen[index];
-      if (!video) return [];
-      return [{
-        _key: `${m}-${lesson.l}`,
-        title: lesson.title,
-        objective: lesson.objective,
-        ...video,
-        completedAt: null,
-        quizScore: null,
-        quizTotal: null,
-        quiz: null,
-      }];
-    }),
-  })).filter((module) => module.lessons.length > 0);
-
-  if (modules.flatMap((module) => module.lessons).length < MIN_LESSONS) {
-    return Response.json({ error: "We couldn't find enough good videos for that goal. Try wording it differently." }, { status: 422 });
-  }
-
-  const key = await createPlan(userId, {
+  const key = await createBuildingPlan(userId, {
     goal: parsed.data.goal,
     level: parsed.data.level,
     pace: parsed.data.pace,
     title: outline.title,
     summary: outline.summary,
-    modules,
+    outline: outlineOf(outline.modules),
   });
+
+  after(() => buildPlanVideos({ userId, key, title: outline.title, modules: outline.modules, traceId }));
+
   return Response.json({ key }, { status: 201 });
 }

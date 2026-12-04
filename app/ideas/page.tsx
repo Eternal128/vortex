@@ -120,7 +120,7 @@ export default async function IdeasPage({ searchParams }: PageProps<"/ideas">) {
                 className={tab(status === value)}
               >
                 {label}
-                <span className="tabular font-mono text-[12px] text-neutral-500">{count}</span>
+                <span className="tabular font-mono text-[12px] text-neutral-700">{count}</span>
               </Link>
             ))}
           </nav>

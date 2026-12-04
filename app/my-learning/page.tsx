@@ -213,15 +213,25 @@ function PlanCard({ plan }: { plan: Plan }) {
           {plan.title}
         </Link>
       </h3>
-      <p className="mt-1 text-body text-neutral-500">
-        {done} of {pluralize(flat.length, "lesson")} done
-      </p>
-      <ProgressBar value={percent} showLabel={false} className="mt-3" />
-      {next && (
-        <Link href={planHref(plan.key, next._key)} className={buttonClasses({ size: "md", className: "mt-4 w-fit" })}>
-          {done === 0 ? "Start" : done === flat.length ? "Review" : "Continue"}
-          <ArrowRight className="size-4" strokeWidth={2} aria-hidden />
-        </Link>
+      {plan.status === "building" ? (
+        <p className="mt-1 text-body text-neutral-500">
+          Building… {plan.build.done} of {pluralize(plan.build.total, "lesson")} searched
+        </p>
+      ) : plan.status === "failed" ? (
+        <p className="mt-1 text-body text-error">Couldn&rsquo;t finish building</p>
+      ) : (
+        <>
+          <p className="mt-1 text-body text-neutral-500">
+            {done} of {pluralize(flat.length, "lesson")} done
+          </p>
+          <ProgressBar value={percent} showLabel={false} className="mt-3" />
+          {next && (
+            <Link href={planHref(plan.key, next._key)} className={buttonClasses({ size: "md", className: "mt-4 w-fit" })}>
+              {done === 0 ? "Start" : done === flat.length ? "Review" : "Continue"}
+              <ArrowRight className="size-4" strokeWidth={2} aria-hidden />
+            </Link>
+          )}
+        </>
       )}
     </li>
   );

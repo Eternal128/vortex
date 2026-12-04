@@ -4,11 +4,23 @@ import "server-only";
  * Finds lesson videos with the official YouTube Data API v3: safe search, embeddable only, and a
  * duration window that rules out Shorts and multi-hour streams. Quota: a search costs 100 units and
  * the details lookup 1, so one lesson is ~101 of the free 10,000 a day.
+ *
+ * Both calls go through Next's Data Cache for a week, keyed by the normalised query, so a lesson
+ * query any earlier plan already ran costs no quota. Only `200` responses are cached, so a quota
+ * error is never replayed.
  */
 
 const API = "https://www.googleapis.com/youtube/v3";
 const MIN_SECONDS = 3 * 60;
 const MAX_SECONDS = 40 * 60;
+
+/** How long a YouTube answer is reused. Search results drift slowly; a week keeps them relevant. */
+const CACHE_SECONDS = 7 * 24 * 60 * 60;
+
+/** "  Knife SKILLS   basics " → "knife skills basics", so near-identical queries share a cache entry. */
+export function normalizeQuery(query: string) {
+  return query.toLowerCase().replace(/\s+/g, " ").trim();
+}
 
 export interface PlanVideo {
   videoId: string;
@@ -30,7 +42,7 @@ function apiKey() {
 async function call<T>(path: string, params: Record<string, string>): Promise<T> {
   const url = new URL(`${API}/${path}`);
   for (const [name, value] of Object.entries({ ...params, key: apiKey() })) url.searchParams.set(name, value);
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await fetch(url, { next: { revalidate: CACHE_SECONDS, tags: ["youtube"] } });
   if (response.status === 403) {
     const body = await response.text();
     if (/quota/i.test(body)) throw new YouTubeQuotaError("YouTube quota exhausted for today");
@@ -80,7 +92,7 @@ export async function videoCandidates(query: string): Promise<PlanVideo[]> {
   const search = await call<SearchResponse>("search", {
     part: "id",
     type: "video",
-    q: query,
+    q: normalizeQuery(query),
     maxResults: "8",
     safeSearch: "strict",
     videoEmbeddable: "true",

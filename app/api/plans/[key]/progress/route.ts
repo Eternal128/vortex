@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { rejectCrossSite } from "@/lib/security/request";
 import { z } from "zod";
 
 import { changePlanLesson } from "@/lib/plans/store";
@@ -25,6 +26,9 @@ type Outcome = { saved: true; score?: number; total?: number } | { noQuiz: true 
  * request cannot lower either.
  */
 export async function POST(request: Request, { params }: RouteContext<"/api/plans/[key]/progress">) {
+  const refused = rejectCrossSite(request);
+  if (refused) return refused;
+
   const { userId } = await auth();
   if (!userId) return Response.json({ error: "Sign in required" }, { status: 401 });
 

@@ -66,7 +66,7 @@ export default async function BlogPage({ searchParams }: PageProps<"/blog">) {
               <li>
                 <Link href={blogIndexHref()} aria-current={!active ? "page" : undefined} className={chip(!active)}>
                   All
-                  <span className="tabular font-mono text-[12px] text-neutral-500">{posts.length}</span>
+                  <span className="tabular font-mono text-[12px] text-neutral-700">{posts.length}</span>
                 </Link>
               </li>
               {[...topics].map(([slug, { title, count }]) => (
@@ -77,7 +77,7 @@ export default async function BlogPage({ searchParams }: PageProps<"/blog">) {
                     className={chip(active === slug)}
                   >
                     {title}
-                    <span className="tabular font-mono text-[12px] text-neutral-500">{count}</span>
+                    <span className="tabular font-mono text-[12px] text-neutral-700">{count}</span>
                   </Link>
                 </li>
               ))}

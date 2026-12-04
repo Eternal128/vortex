@@ -7,6 +7,7 @@ import { createOpenAI } from "@ai-sdk/openai";
  * API (no extra SDK). Server-only — the key never reaches the browser.
  */
 const groq = createOpenAI({
+  name: "groq",
   baseURL: "https://api.groq.com/openai/v1",
   apiKey: process.env.GROQ_API_KEY ?? "",
 });

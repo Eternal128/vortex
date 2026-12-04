@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 
+import { traced, type LlmTrace } from "@/lib/analytics/llm";
+
 import { planModel, planProviderOptions } from "./model";
 
 const QuizSchema = z.object({
@@ -61,6 +63,7 @@ export async function generatePlanQuiz(input: {
   objective: string;
   videoTitle: string;
   transcript: string | null;
+  trace?: Pick<LlmTrace, "traceId" | "distinctId">;
 }): Promise<PlanQuiz> {
   const prompt = [
     `Lesson: ${input.lessonTitle}`,
@@ -70,13 +73,16 @@ export async function generatePlanQuiz(input: {
   ].join("\n\n");
 
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const { output } = await generateText({
-      model: planModel(),
-      providerOptions: planProviderOptions,
-      system: SYSTEM,
-      prompt,
-      output: Output.object({ schema: QuizSchema }),
-    });
+    const model = planModel();
+    const { output } = await traced({ ...input.trace, feature: "plan_quiz", model }, () =>
+      generateText({
+        model,
+        providerOptions: planProviderOptions,
+        system: SYSTEM,
+        prompt,
+        output: Output.object({ schema: QuizSchema }),
+      }),
+    );
     if (!valid(output)) continue;
     return {
       questions: output.questions.map((question, index) => ({

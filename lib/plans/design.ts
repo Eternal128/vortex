@@ -3,6 +3,8 @@ import "server-only";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 
+import { traced, type LlmTrace } from "@/lib/analytics/llm";
+
 import { planModel, planProviderOptions } from "./model";
 
 export const LEVELS = ["new", "some", "advanced"] as const;
@@ -53,13 +55,19 @@ When allowed, build a course that progresses logically from the learner's level:
 When not allowed, leave title and summary empty and modules empty.`;
 
 /** Designs the syllabus. Returns the refusal as data rather than throwing, so the route can say it kindly. */
-export async function designPlan(input: { goal: string; level: Level; pace: Pace }): Promise<PlanOutline> {
-  const { output } = await generateText({
-    model: planModel(),
-    providerOptions: planProviderOptions,
-    system: SYSTEM,
-    prompt: `Goal: ${input.goal}\nLearner: ${LEVEL_TEXT[input.level]}\nPace: ${PACE_TEXT[input.pace]}`,
-    output: Output.object({ schema: OutlineSchema }),
-  });
+export async function designPlan(
+  input: { goal: string; level: Level; pace: Pace },
+  trace: Pick<LlmTrace, "traceId" | "distinctId"> = {},
+): Promise<PlanOutline> {
+  const model = planModel();
+  const { output } = await traced({ ...trace, feature: "plan_design", model }, () =>
+    generateText({
+      model,
+      providerOptions: planProviderOptions,
+      system: SYSTEM,
+      prompt: `Goal: ${input.goal}\nLearner: ${LEVEL_TEXT[input.level]}\nPace: ${PACE_TEXT[input.pace]}`,
+      output: Output.object({ schema: OutlineSchema }),
+    }),
+  );
   return output;
 }

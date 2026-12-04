@@ -254,6 +254,16 @@ export type Slug = {
   source?: string;
 };
 
+export type RateLimit = {
+  _id: string;
+  _type: "rateLimit";
+  _createdAt: string;
+  _updatedAt: string;
+  _rev: string;
+  scope?: string;
+  hits?: Array<string>;
+};
+
 export type PlanQuota = {
   _id: string;
   _type: "planQuota";
@@ -277,6 +287,25 @@ export type Plan = {
   title?: string;
   summary?: string;
   createdAt?: string;
+  status?: "building" | "ready" | "failed";
+  buildStage?: "finding" | "choosing";
+  buildDone?: number;
+  buildTotal?: number;
+  buildError?: string;
+  buildStartedAt?: string;
+  shared?: boolean;
+  shareId?: string;
+  outline?: Array<{
+    title?: string;
+    lessons?: Array<{
+      title?: string;
+      objective?: string;
+      _type: "planOutlineLesson";
+      _key: string;
+    }>;
+    _type: "planOutlineModule";
+    _key: string;
+  }>;
   modules?: Array<{
     title?: string;
     lessons?: Array<{
@@ -288,6 +317,16 @@ export type Plan = {
       channel?: string;
       durationSeconds?: number;
       thumbnailUrl?: string;
+      alternates?: Array<{
+        videoId?: string;
+        videoUrl?: string;
+        videoTitle?: string;
+        channel?: string;
+        durationSeconds?: number;
+        thumbnailUrl?: string;
+        _type: "planVideo";
+        _key: string;
+      }>;
       completedAt?: string;
       quizScore?: number;
       quizTotal?: number;
@@ -602,6 +641,7 @@ export type AllSanitySchemaTypes =
   | CourseReference
   | Post
   | Slug
+  | RateLimit
   | PlanQuota
   | Plan
   | Progress
