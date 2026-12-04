@@ -22,15 +22,20 @@ import {
   type SearchSort,
 } from "@/lib/search/types";
 import { ANALYTICS_EVENTS } from "@/lib/analytics/events";
+import { newTraceId, traced, type LlmTrace } from "@/lib/analytics/llm";
 import { getPostHogClient } from "@/lib/posthog-server";
+import { requestIdentity, searchAllowance } from "@/lib/rate-limit";
+import { rejectCrossSite } from "@/lib/security/request";
 
 /**
  * The search API (AGENTS.md §5): connects to the Sanity Context MCP, injects the schema and the
  * system prompt, calls the LLM, then grounds whatever comes back against the dataset before it is
  * returned. Everything token-bearing stays here — the browser only ever sees the JSON below.
  *
- * The route is read-only: no write token, no mutation tool, and the Context document's filter scopes
- * what the model can even see.
+ * The route is read-only for content: no mutation tool, and the Context document's filter scopes what
+ * the model can even see. Its one write is the rate-limit counter (`lib/rate-limit.ts`), app state
+ * like the plan quota: over the model budget a search answers from the keyword pass alone, and over
+ * the hard cap it is refused.
  */
 
 export const runtime = "nodejs";
@@ -72,11 +77,11 @@ function clip(value: unknown, max: number) {
  * Runs `call` with each model in turn until one succeeds, moving on only for capacity errors (a
  * daily cap, an over-large request, a malformed tool call). Anything else fails the search.
  */
-async function withFallback<M, T>(models: M[], call: (model: M) => Promise<T>): Promise<T> {
+async function withFallback<M, T>(models: M[], call: (model: M, index: number) => Promise<T>): Promise<T> {
   let lastError: unknown;
-  for (const model of models) {
+  for (const [index, model] of models.entries()) {
     try {
-      return await call(model);
+      return await call(model, index);
     } catch (error) {
       if (!isModelCapacityError(error)) throw error;
       lastError = error;
@@ -104,6 +109,9 @@ function errorResponse(status: number, error: string) {
  */
 const MODEL_BUDGET_MS = 12_000;
 
+/** How the model part of a search ended, for `search_performed`. */
+type ModelOutcome = "answered" | "over_budget" | "failed" | "rate_limited";
+
 /** Shown above keyword-only results, when the model could not answer. */
 const KEYWORD_REPLY = "Here are the lessons whose titles, notes and chapters match your words.";
 
@@ -115,6 +123,9 @@ const KEYWORD_REPLY = "Here are the lessons whose titles, notes and chapters mat
  * is the search reported as failed.
  */
 export async function POST(request: NextRequest) {
+  const refused = rejectCrossSite(request);
+  if (refused) return refused;
+
   let body: unknown;
   try {
     body = await request.json();
@@ -131,6 +142,15 @@ export async function POST(request: NextRequest) {
   const analytics = { distinctId, sessionId };
   const startedAt = Date.now();
 
+  const { userId } = await auth();
+  const allowance = await searchAllowance(requestIdentity(request, userId), Boolean(userId));
+  if (allowance.tier === "refused") {
+    return Response.json(
+      { error: "Too many searches. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(allowance.retryAfterSeconds) } },
+    );
+  }
+
   const keywordPass = keywordHits(query).catch((error) => {
     console.error("[api/search] keyword pass failed", error);
     return [];
@@ -138,17 +158,22 @@ export async function POST(request: NextRequest) {
 
   let output: ModelAnswer | null = null;
   let modelError: unknown = null;
+  let modelOutcome: ModelOutcome = "answered";
   const budget = AbortSignal.timeout(MODEL_BUDGET_MS);
+  const trace = { traceId: newTraceId(), distinctId: userId ?? undefined };
   try {
-    output = await modelAnswer(query, AbortSignal.any([request.signal, budget]));
+    if (allowance.tier === "keyword") modelOutcome = "rate_limited";
+    else output = await modelAnswer(query, AbortSignal.any([request.signal, budget]), trace);
   } catch (error) {
     // A learner who navigated away is not a failure. The abort is expected, so it is neither logged
     // as an error nor counted as an upstream outage in PostHog.
     if (request.signal.aborted) return errorResponse(499, "Search was cancelled.");
     // Over budget is not an outage either: the keyword results (or an honest empty state) ship.
     if (budget.aborted) {
+      modelOutcome = "over_budget";
       console.warn("[api/search] model over budget; keyword results only");
     } else {
+      modelOutcome = "failed";
       // The message can carry the MCP URL or a provider payload, so it is logged, never returned.
       console.error("[api/search]", error);
       modelError = error;
@@ -181,7 +206,7 @@ export async function POST(request: NextRequest) {
   };
 
   try {
-    await captureSearch(response, analytics, Date.now() - startedAt);
+    await captureSearch(response, analytics, Date.now() - startedAt, modelOutcome);
   } catch (error) {
     // Telemetry is never worth failing a search the learner already got results for.
     console.error("[api/search] failed to capture search_performed", error);
@@ -194,7 +219,11 @@ export async function POST(request: NextRequest) {
  * The model's answer: MCP tools, the injected context, and either the OpenAI tool loop or Groq's
  * two phases (query, then a tool-free structured answer).
  */
-async function modelAnswer(query: string, signal: AbortSignal): Promise<ModelAnswer> {
+async function modelAnswer(
+  query: string,
+  signal: AbortSignal,
+  trace: Pick<LlmTrace, "traceId" | "distinctId">,
+): Promise<ModelAnswer> {
   let mcpClient: MCPClient | null = null;
 
   try {
@@ -218,16 +247,19 @@ async function modelAnswer(query: string, signal: AbortSignal): Promise<ModelAns
     const providerOptions = searchProviderOptions();
 
     if (searchProvider() === "openai") {
-      const { output } = await generateText({
-        model: searchModel(),
-        system,
-        prompt,
-        tools,
-        stopWhen: stepCountIs(MAX_STEPS),
-        output: answerOutput,
-        abortSignal: signal,
-        providerOptions,
-      });
+      const model = searchModel();
+      const { output } = await traced({ ...trace, feature: "search_answer", model }, () =>
+        generateText({
+          model,
+          system,
+          prompt,
+          tools,
+          stopWhen: stepCountIs(MAX_STEPS),
+          output: answerOutput,
+          abortSignal: signal,
+          providerOptions,
+        }),
+      );
       return output;
     } else {
       // Groq cannot combine tool calling with structured output (400: "json mode cannot be combined
@@ -236,8 +268,8 @@ async function modelAnswer(query: string, signal: AbortSignal): Promise<ModelAns
       const groqTools = Object.fromEntries(Object.entries(tools).filter(([name]) => GROQ_TOOLS.includes(name)));
       // Phase 1: the model writes its GROQ queries (one step; see GROQ_MAX_STEPS) and they run.
       // One quick retry at most: a capped model will not recover in seconds, the next model might.
-      const gathered = await withFallback(groqModels.query, (model) =>
-        generateText({
+      const gathered = await withFallback(groqModels.query, (model, fallbackIndex) =>
+        traced({ ...trace, feature: "search_query", model, fallbackIndex }, () => generateText({
           model,
           system,
           prompt,
@@ -246,12 +278,12 @@ async function modelAnswer(query: string, signal: AbortSignal): Promise<ModelAns
           maxRetries: 1,
           abortSignal: signal,
           providerOptions,
-        }),
+        })),
       );
       const findings = findingsText(gathered.steps.flatMap((step) => step.toolResults));
       // Phase 2: the structured answer, tool-free, from what phase 1 found.
-      const { output } = await withFallback(groqModels.answer, (model) =>
-        generateText({
+      const { output } = await withFallback(groqModels.answer, (model, fallbackIndex) =>
+        traced({ ...trace, feature: "search_answer", model, fallbackIndex }, () => generateText({
           model,
           system,
           prompt: `${prompt}\n\nYour searches returned the following. Answer now, using only these results:\n\n${findings || "(no results)"}`,
@@ -259,7 +291,7 @@ async function modelAnswer(query: string, signal: AbortSignal): Promise<ModelAns
           maxRetries: 1,
           abortSignal: signal,
           providerOptions,
-        }),
+        })),
       );
       return output;
     }
@@ -296,6 +328,7 @@ async function captureSearch(
   response: SearchResponse,
   identity: AnalyticsIdentity,
   durationMs: number,
+  modelOutcome: ModelOutcome,
 ) {
   const posthog = getPostHogClient();
   if (!posthog) return;
@@ -317,6 +350,10 @@ async function captureSearch(
       zero_results: response.count === 0,
       duration_ms: durationMs,
       signed_in: signedIn,
+      // Whether the model contributed, and if not why: together with `search_result_opened`'s
+      // position this is what measures whether search quality holds up.
+      model_outcome: modelOutcome,
+      keyword_only: modelOutcome !== "answered",
     },
   });
 

@@ -1,7 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { rejectCrossSite } from "@/lib/ideas/request";
+import { rejectCrossSite } from "@/lib/security/request";
 import { ideaIdSchema } from "@/lib/ideas/validation";
 import { getPostHogClient } from "@/lib/posthog-server";
 import { writeClient } from "@/sanity/lib/write-client";

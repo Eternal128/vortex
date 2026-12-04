@@ -9,6 +9,7 @@ import {plan} from './documents/plan'
 import {post} from './documents/post'
 import {planQuota} from './documents/planQuota'
 import {progress} from './documents/progress'
+import {rateLimit} from './documents/rateLimit'
 import {quiz} from './documents/quiz'
 import {video} from './documents/video'
 import {blockContent} from './objects/blockContent'
@@ -33,6 +34,7 @@ export const schema: {types: SchemaTypeDefinition[]} = {
     progress,
     plan,
     planQuota,
+    rateLimit,
     post,
     idea,
     ideaVote,

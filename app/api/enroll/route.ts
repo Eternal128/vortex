@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { rejectCrossSite } from "@/lib/security/request";
 import { z } from "zod";
 
 import { expireLearnerCounts } from "@/lib/learners";
@@ -9,6 +10,9 @@ const bodySchema = z.object({ courseId: z.string().min(1).max(200) });
 
 /** Enrolls the signed-in learner in a course. The learner comes from Clerk; the course must exist. */
 export async function POST(request: Request) {
+  const refused = rejectCrossSite(request);
+  if (refused) return refused;
+
   const { userId } = await auth();
   if (!userId) return Response.json({ error: "Sign in to enroll" }, { status: 401 });
 

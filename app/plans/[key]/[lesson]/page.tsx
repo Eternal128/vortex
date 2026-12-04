@@ -2,7 +2,7 @@ import { auth } from "@clerk/nextjs/server";
 import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { PageFrame } from "@/components/layout/page-frame";
 import { SiteHeader } from "@/components/layout/site-header";
 import { LessonVideo } from "@/components/lesson/lesson-video";
@@ -22,8 +22,11 @@ export default async function PlanLessonPage({ params }: PageProps<"/plans/[key]
   if (!userId) notFound();
   const { key, lesson: lessonKey } = await params;
   const plan = await getPlan(userId, key);
-  const found = plan && findLesson(plan, lessonKey);
-  if (!plan || !found) notFound();
+  if (!plan) notFound();
+  // Lessons have no video until the build finishes; the plan page shows the build instead.
+  if (plan.status !== "ready") redirect(planHref(key));
+  const found = findLesson(plan, lessonKey);
+  if (!found) notFound();
 
   const { lesson, index, flat } = found;
   const previous = flat[index - 1] ?? null;

@@ -49,7 +49,7 @@ interface SearchResultsProps {
 
 type State =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; limited?: boolean }
   | { status: "ready"; response: SearchResponse };
 
 /**
@@ -79,6 +79,10 @@ export function SearchResults({ query, sort, searchField }: SearchResultsProps) 
           signal: controller.signal,
         });
 
+        if (response.status === 429) {
+          setState({ status: "error", limited: true });
+          return;
+        }
         if (!response.ok) throw new Error(`Search failed with ${response.status}`);
 
         setState({ status: "ready", response: (await response.json()) as SearchResponse });
@@ -107,7 +111,9 @@ export function SearchResults({ query, sort, searchField }: SearchResultsProps) 
     return (
       <>
         <p className="mt-4 text-center text-body-lg text-neutral-500">
-          Search is unavailable right now. Please try again.
+          {state.limited
+            ? "You've searched a lot in the last hour. Take a short break, then try again."
+            : "Search is unavailable right now. Please try again."}
         </p>
         {searchField}
         <div className="mt-10 flex justify-center">

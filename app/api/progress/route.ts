@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { rejectCrossSite } from "@/lib/security/request";
 import { z } from "zod";
 
 import { expireLearnerCounts } from "@/lib/learners";
@@ -27,6 +28,9 @@ const bodySchema = z.discriminatedUnion("type", [
  * one the answers did not earn. Answers `{saved: true}` (plus the grade for a quiz) once persisted.
  */
 export async function POST(request: Request) {
+  const refused = rejectCrossSite(request);
+  if (refused) return refused;
+
   const { userId } = await auth();
   if (!userId) return Response.json({ error: "Sign in to save progress" }, { status: 401 });
 

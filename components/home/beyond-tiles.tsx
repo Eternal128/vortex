@@ -26,19 +26,19 @@ interface Tile {
   caption: string;
   href: string;
   Art: ComponentType<{ className?: string }>;
-  /** Tile fill and ink. Artwork colours, fixed across themes. */
+  /** Tile fill and ink. Artwork colours, fixed across themes; `muted` keeps its small labels at 4.5:1. */
   bg: string;
   fg: string;
   muted: string;
 }
 
 const tiles: Tile[] = [
-  { number: "01", label: "Sequenced paths", title: "Courses", caption: "Learn in order", href: coursesHref, Art: NotebooksArt, bg: "#f2b3ac", fg: "#1f1f1f", muted: "rgba(31,31,31,0.62)" },
-  { number: "02", label: "Exact moments", title: "Search", caption: "Land on the second", href: searchPageHref, Art: MagnifierArt, bg: "#e9832f", fg: "#1f1f1f", muted: "rgba(31,31,31,0.62)" },
-  { number: "03", label: "Your syllabus", title: "Plans", caption: "Describe a goal, get a course", href: newPlanHref, Art: MapArt, bg: "#f6f6f4", fg: "#1f1f1f", muted: "rgba(31,31,31,0.55)" },
-  { number: "04", label: "Community signal", title: "Ideas", caption: "Vote on what's next", href: ideasHref, Art: SproutArt, bg: "#3079f2", fg: "#ffffff", muted: "rgba(255,255,255,0.72)" },
-  { number: "05", label: "Writing", title: "Field notes", caption: "One idea at a time", href: blogHref, Art: ClipboardArt, bg: "#5cc690", fg: "#1f1f1f", muted: "rgba(31,31,31,0.62)" },
-  { number: "06", label: "Your shelf", title: "My Learning", caption: "Pick up where you left off", href: myLearningHref, Art: ChalkboardArt, bg: "#bfb5e8", fg: "#1f1f1f", muted: "rgba(31,31,31,0.62)" },
+  { number: "01", label: "Sequenced paths", title: "Courses", caption: "Learn in order", href: coursesHref, Art: NotebooksArt, bg: "#f2b3ac", fg: "#1f1f1f", muted: "rgba(31,31,31,0.72)" },
+  { number: "02", label: "Exact moments", title: "Search", caption: "Land on the second", href: searchPageHref, Art: MagnifierArt, bg: "#e9832f", fg: "#1f1f1f", muted: "rgba(31,31,31,0.84)" },
+  { number: "03", label: "Your syllabus", title: "Plans", caption: "Describe a goal, get a course", href: newPlanHref, Art: MapArt, bg: "#f6f6f4", fg: "#1f1f1f", muted: "rgba(31,31,31,0.64)" },
+  { number: "04", label: "Community signal", title: "Ideas", caption: "Vote on what's next", href: ideasHref, Art: SproutArt, bg: "#2a69d3", fg: "#ffffff", muted: "rgba(255,255,255,0.92)" },
+  { number: "05", label: "Writing", title: "Field notes", caption: "One idea at a time", href: blogHref, Art: ClipboardArt, bg: "#5cc690", fg: "#1f1f1f", muted: "rgba(31,31,31,0.76)" },
+  { number: "06", label: "Your shelf", title: "My Learning", caption: "Pick up where you left off", href: myLearningHref, Art: ChalkboardArt, bg: "#bfb5e8", fg: "#1f1f1f", muted: "rgba(31,31,31,0.74)" },
 ];
 
 /** "Beyond the courses": the reference's numbered, colour-blocked tiles, one per part of Vortex. */

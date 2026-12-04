@@ -3,6 +3,7 @@ import "server-only";
 import { createClient } from "next-sanity";
 
 import { apiVersion, dataset, projectId } from "../env";
+import { e2eApiHost } from "./api-host";
 
 /**
  * Server-only client with an Editor token, for learner state (AGENTS.md §7): the only writer in the
@@ -15,6 +16,7 @@ export const writeClient = createClient({
   token: requireToken(),
   useCdn: false,
   perspective: "published",
+  ...e2eApiHost(),
 });
 
 function requireToken() {
